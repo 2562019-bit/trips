@@ -1,0 +1,882 @@
+name: Build APK
+
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Create project
+        run: |
+          mkdir -p trips/app/src/main/java/com/example/trips
+          mkdir -p trips/app/src/main/res/drawable
+          cd trips
+
+          cat > settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Trips"
+          include(":app")
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+
+          android {
+              namespace = "com.example.trips"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.example.trips"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 3
+                  versionName = "1.2"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+              buildFeatures { compose = true }
+          }
+
+          dependencies {
+              implementation(platform("androidx.compose:compose-bom:2025.01.00"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.foundation:foundation")
+              implementation("androidx.compose.material3:material3")
+              implementation("androidx.activity:activity-compose:1.9.3")
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:allowBackup="true"
+                  android:icon="@drawable/ic_launcher"
+                  android:label="Поездки"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp"
+              android:height="48dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#2E7D52"
+                  android:pathData="M0,0h24v24h-24z" />
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M12,4C9.2,4 7,6.2 7,9c0,3.8 5,10 5,10s5,-6.2 5,-10C17,6.2 14.8,4 12,4z" />
+              <path
+                  android:fillColor="#2E7D52"
+                  android:pathData="M10,9a2,2 0,1 1,4 0a2,2 0,1 1,-4 0z" />
+          </vector>
+          EOF
+
+          cat > app/src/main/java/com/example/trips/MainActivity.kt <<'EOF'
+          package com.example.trips
+
+          import android.content.Context
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.activity.enableEdgeToEdge
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.border
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.isSystemInDarkTheme
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.foundation.text.KeyboardOptions
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.runtime.saveable.rememberSaveable
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.input.KeyboardType
+          import androidx.compose.ui.text.style.TextAlign
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import java.text.NumberFormat
+          import java.time.LocalDate
+          import java.time.YearMonth
+          import java.time.format.DateTimeFormatter
+          import java.util.Locale
+
+          data class Route(
+              val id: String,
+              val name: String,
+              val price: Long,
+              val needsTickets: Boolean = false,
+              val custom: Boolean = false
+          )
+
+          data class Trip(
+              val id: Long,
+              val day: Long,
+              val routeId: String,
+              val amount: Long,
+              val paid: Boolean,
+              val receipt: Boolean,
+              val ticketCost: String = "",
+              val title: String = "",
+              val comment: String = ""
+          )
+
+          val routes = listOf(
+              Route("sopki", "5 сопок", 12500L),
+              Route("russky", "Русский", 16000L, needsTickets = true),
+              Route("tobizina", "Тобизина", 10500L),
+              Route("gamova", "Гамова", 25000L),
+              Route("voroshilovka", "Русский (Ворошиловка)", 10500L, needsTickets = true),
+              Route("shkota", "Шкота (зимой)", 10000L),
+              Route("other", "Иное", 0L, custom = true)
+          )
+
+          val ru = Locale("ru", "RU")
+
+          fun routeOf(id: String): Route? = routes.firstOrNull { it.id == id }
+
+          fun ticketSum(trip: Trip): Long? = trip.ticketCost.toLongOrNull()
+
+          fun tripName(trip: Trip): String =
+              trip.title.ifBlank { routeOf(trip.routeId)?.name ?: "Поездка" }
+
+          fun money(value: Long): String =
+              NumberFormat.getIntegerInstance(ru).format(value) + " ₽"
+
+          fun shortMoney(value: Long): String =
+              if (value % 1000L == 0L) "${value / 1000L}к"
+              else "${value / 1000L},${value % 1000L / 100L}к"
+
+          class TripStore(context: Context) {
+              private val prefs = context.getSharedPreferences("trips", Context.MODE_PRIVATE)
+
+              fun load(): List<Trip> {
+                  val raw = prefs.getString("list", "").orEmpty()
+                  val result = mutableListOf<Trip>()
+                  for (line in raw.split("\n")) {
+                      if (line.isBlank()) continue
+                      val p = line.split(";")
+                      if (p.size < 4) continue
+                      val id = p[0].toLongOrNull() ?: continue
+                      val day = p[1].toLongOrNull() ?: continue
+                      val amount = p[3].toLongOrNull() ?: continue
+                      val ticketRaw = p.getOrNull(6).orEmpty()
+                      result.add(
+                          Trip(
+                              id = id,
+                              day = day,
+                              routeId = p[2],
+                              amount = amount,
+                              paid = p.getOrNull(4) != "0",
+                              receipt = p.getOrNull(5) != "0",
+                              ticketCost = if (ticketRaw == "0" || ticketRaw == "1") "" else ticketRaw,
+                              title = p.getOrNull(7).orEmpty(),
+                              comment = p.getOrNull(8).orEmpty()
+                          )
+                      )
+                  }
+                  return result
+              }
+
+              fun save(trips: List<Trip>) {
+                  val text = trips.joinToString("\n") { t ->
+                      listOf(
+                          t.id.toString(),
+                          t.day.toString(),
+                          t.routeId,
+                          t.amount.toString(),
+                          if (t.paid) "1" else "0",
+                          if (t.receipt) "1" else "0",
+                          clean(t.ticketCost),
+                          clean(t.title),
+                          clean(t.comment)
+                      ).joinToString(";")
+                  }
+                  prefs.edit().putString("list", text).apply()
+              }
+
+              private fun clean(value: String): String =
+                  value.replace(";", ",").replace("\n", " ")
+          }
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  enableEdgeToEdge()
+                  val store = TripStore(applicationContext)
+                  setContent {
+                      val colors = if (isSystemInDarkTheme()) {
+                          darkColorScheme(
+                              primary = Color(0xFF52C47A),
+                              primaryContainer = Color(0xFF005233),
+                              onPrimaryContainer = Color(0xFFB7F0D0),
+                              errorContainer = Color(0xFF93000A),
+                              onErrorContainer = Color(0xFFFFDAD6)
+                          )
+                      } else {
+                          lightColorScheme(
+                              primary = Color(0xFF2E7D52),
+                              primaryContainer = Color(0xFFB7F0D0),
+                              onPrimaryContainer = Color(0xFF00391E),
+                              errorContainer = Color(0xFFFFDAD6),
+                              onErrorContainer = Color(0xFF410002)
+                          )
+                      }
+                      MaterialTheme(colorScheme = colors) { TripsScreen(store) }
+                  }
+              }
+          }
+
+          @Composable
+          fun TripsScreen(store: TripStore) {
+              var trips by remember { mutableStateOf(store.load()) }
+              var tab by rememberSaveable { mutableIntStateOf(0) }
+
+              fun update(list: List<Trip>) {
+                  trips = list
+                  store.save(list)
+              }
+
+              Scaffold(
+                  bottomBar = {
+                      NavigationBar {
+                          NavigationBarItem(
+                              selected = tab == 0,
+                              onClick = { tab = 0 },
+                              icon = { Text("📅") },
+                              label = { Text("Календарь") }
+                          )
+                          NavigationBarItem(
+                              selected = tab == 1,
+                              onClick = { tab = 1 },
+                              icon = { Text("📊") },
+                              label = { Text("Итоги") }
+                          )
+                      }
+                  }
+              ) { padding ->
+                  Box(Modifier.fillMaxSize().padding(padding)) {
+                      if (tab == 0) {
+                          CalendarScreen(
+                              trips = trips,
+                              onAdd = { trip ->
+                                  val newId = (trips.maxOfOrNull { it.id } ?: 0L) + 1L
+                                  update(trips + trip.copy(id = newId))
+                              },
+                              onUpdate = { trip ->
+                                  update(trips.map { if (it.id == trip.id) trip else it })
+                              },
+                              onDelete = { trip ->
+                                  update(trips.filter { it.id != trip.id })
+                              }
+                          )
+                      } else {
+                          StatsScreen(trips)
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun CalendarScreen(
+              trips: List<Trip>,
+              onAdd: (Trip) -> Unit,
+              onUpdate: (Trip) -> Unit,
+              onDelete: (Trip) -> Unit
+          ) {
+              var offset by rememberSaveable { mutableIntStateOf(0) }
+              var selected by remember { mutableStateOf<LocalDate?>(null) }
+
+              val today = LocalDate.now()
+              val month = YearMonth.now().plusMonths(offset.toLong())
+              val title = month.atDay(1)
+                  .format(DateTimeFormatter.ofPattern("LLLL yyyy", ru))
+                  .replaceFirstChar { it.uppercase() }
+
+              val blanks = month.atDay(1).dayOfWeek.value - 1
+              val cells = mutableListOf<LocalDate?>()
+              repeat(blanks) { cells.add(null) }
+              for (d in 1..month.lengthOfMonth()) cells.add(month.atDay(d))
+              while (cells.size % 7 != 0) cells.add(null)
+
+              val byDay = trips.groupBy { it.day }
+              val monthTrips = trips.filter {
+                  YearMonth.from(LocalDate.ofEpochDay(it.day)) == month
+              }
+              val monthUnpaid = monthTrips.filter { !it.paid }.sumOf { it.amount }
+
+              Column(
+                  Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)
+              ) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                      TextButton(onClick = { offset-- }) { Text("‹", fontSize = 28.sp) }
+                      Text(
+                          title,
+                          modifier = Modifier.weight(1f),
+                          textAlign = TextAlign.Center,
+                          style = MaterialTheme.typography.titleLarge
+                      )
+                      TextButton(onClick = { offset++ }) { Text("›", fontSize = 28.sp) }
+                  }
+
+                  Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                      listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс").forEach { name ->
+                          Text(
+                              name,
+                              modifier = Modifier.weight(1f),
+                              textAlign = TextAlign.Center,
+                              style = MaterialTheme.typography.labelMedium
+                          )
+                      }
+                  }
+
+                  cells.chunked(7).forEach { week ->
+                      Row(Modifier.fillMaxWidth()) {
+                          week.forEach { date ->
+                              if (date == null) {
+                                  Spacer(Modifier.weight(1f).aspectRatio(1f))
+                              } else {
+                                  DayCell(
+                                      date = date,
+                                      dayTrips = byDay[date.toEpochDay()].orEmpty(),
+                                      isToday = date == today,
+                                      modifier = Modifier.weight(1f).aspectRatio(1f),
+                                      onClick = { selected = date }
+                                  )
+                              }
+                          }
+                      }
+                  }
+
+                  Spacer(Modifier.height(16.dp))
+                  Card(Modifier.fillMaxWidth()) {
+                      Column(Modifier.padding(16.dp)) {
+                          Text("За месяц")
+                          Text(
+                              money(monthTrips.sumOf { it.amount }),
+                              style = MaterialTheme.typography.headlineSmall,
+                              fontWeight = FontWeight.Bold
+                          )
+                          Text("Поездок: ${monthTrips.size}")
+                          if (monthUnpaid > 0L) {
+                              Text(
+                                  "Не оплачено: ${money(monthUnpaid)}",
+                                  color = MaterialTheme.colorScheme.error,
+                                  fontSize = 14.sp
+                              )
+                          }
+                      }
+                  }
+              }
+
+              selected?.let { date ->
+                  DayDialog(
+                      date = date,
+                      trips = byDay[date.toEpochDay()].orEmpty(),
+                      onAdd = onAdd,
+                      onUpdate = onUpdate,
+                      onDelete = onDelete,
+                      onClose = { selected = null }
+                  )
+              }
+          }
+
+          @Composable
+          fun DayCell(
+              date: LocalDate,
+              dayTrips: List<Trip>,
+              isToday: Boolean,
+              modifier: Modifier,
+              onClick: () -> Unit
+          ) {
+              val shape = RoundedCornerShape(10.dp)
+              val scheme = MaterialTheme.colorScheme
+              val hasTrips = dayTrips.isNotEmpty()
+              val unpaid = dayTrips.any { !it.paid }
+              val noTickets = dayTrips.any { trip ->
+                  val r = routeOf(trip.routeId)
+                  r != null && r.needsTickets && ticketSum(trip) == null
+              }
+              val problem = unpaid || noTickets
+              val noReceipt = dayTrips.any { it.paid && !it.receipt }
+
+              val bg = when {
+                  !hasTrips -> Color.Transparent
+                  problem -> scheme.errorContainer
+                  else -> scheme.primaryContainer
+              }
+              val fg = when {
+                  !hasTrips -> scheme.onBackground
+                  problem -> scheme.onErrorContainer
+                  else -> scheme.onPrimaryContainer
+              }
+
+              Column(
+                  modifier = modifier
+                      .padding(2.dp)
+                      .clip(shape)
+                      .background(bg)
+                      .border(1.dp, if (isToday) scheme.primary else Color.Transparent, shape)
+                      .clickable(onClick = onClick),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.Center
+              ) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                      Text(
+                          date.dayOfMonth.toString(),
+                          color = fg,
+                          fontSize = 15.sp,
+                          lineHeight = 18.sp
+                      )
+                      if (noReceipt) {
+                          Text(
+                              "!",
+                              color = scheme.error,
+                              fontSize = 13.sp,
+                              fontWeight = FontWeight.Bold,
+                              lineHeight = 14.sp
+                          )
+                      }
+                  }
+                  if (hasTrips) {
+                      Text(
+                          shortMoney(dayTrips.sumOf { it.amount }),
+                          color = fg,
+                          fontSize = 10.sp,
+                          lineHeight = 12.sp,
+                          maxLines = 1
+                      )
+                  }
+              }
+          }
+
+          @Composable
+          fun DayDialog(
+              date: LocalDate,
+              trips: List<Trip>,
+              onAdd: (Trip) -> Unit,
+              onUpdate: (Trip) -> Unit,
+              onDelete: (Trip) -> Unit,
+              onClose: () -> Unit
+          ) {
+              var expanded by remember { mutableStateOf(false) }
+              var pending by remember { mutableStateOf<Route?>(null) }
+              var customName by remember { mutableStateOf("") }
+              var otherAmount by remember { mutableStateOf("") }
+              var paid by remember { mutableStateOf(false) }
+              var receipt by remember { mutableStateOf(false) }
+              var ticketCost by remember { mutableStateOf("") }
+              var comment by remember { mutableStateOf("") }
+
+              AlertDialog(
+                  onDismissRequest = onClose,
+                  title = {
+                      Text(date.format(DateTimeFormatter.ofPattern("d MMMM yyyy", ru)))
+                  },
+                  text = {
+                      Column(Modifier.verticalScroll(rememberScrollState())) {
+                          Box {
+                              OutlinedButton(
+                                  onClick = { expanded = true },
+                                  modifier = Modifier.fillMaxWidth()
+                              ) {
+                                  Text("Выбрать поездку ▾")
+                              }
+                              DropdownMenu(
+                                  expanded = expanded,
+                                  onDismissRequest = { expanded = false }
+                              ) {
+                                  routes.forEach { route ->
+                                      DropdownMenuItem(
+                                          text = {
+                                              if (route.custom) Text(route.name)
+                                              else Text("${route.name} · ${money(route.price)}")
+                                          },
+                                          onClick = {
+                                              expanded = false
+                                              pending = route
+                                              customName = ""
+                                              otherAmount = ""
+                                              paid = false
+                                              receipt = false
+                                              ticketCost = ""
+                                              comment = ""
+                                          }
+                                      )
+                                  }
+                              }
+                          }
+
+                          val route = pending
+                          if (route != null) {
+                              Spacer(Modifier.height(12.dp))
+                              if (!route.custom) {
+                                  Text(
+                                      "${route.name} — ${money(route.price)}",
+                                      fontWeight = FontWeight.SemiBold
+                                  )
+                                  Spacer(Modifier.height(8.dp))
+                              }
+
+                              if (route.custom) {
+                                  OutlinedTextField(
+                                      value = customName,
+                                      onValueChange = { customName = it },
+                                      label = { Text("Название поездки") },
+                                      singleLine = true,
+                                      modifier = Modifier.fillMaxWidth()
+                                  )
+                                  Spacer(Modifier.height(8.dp))
+                              }
+
+                              OutlinedTextField(
+                                  value = otherAmount,
+                                  onValueChange = { text ->
+                                      otherAmount = text.filter { it.isDigit() }
+                                  },
+                                  label = {
+                                      Text(if (route.custom) "Сумма" else "Другая сумма")
+                                  },
+                                  placeholder = {
+                                      if (!route.custom) Text(money(route.price))
+                                  },
+                                  singleLine = true,
+                                  keyboardOptions = KeyboardOptions(
+                                      keyboardType = KeyboardType.Number
+                                  ),
+                                  modifier = Modifier.fillMaxWidth()
+                              )
+
+                              if (route.needsTickets) {
+                                  Spacer(Modifier.height(8.dp))
+                                  OutlinedTextField(
+                                      value = ticketCost,
+                                      onValueChange = { text ->
+                                          ticketCost = text.filter { it.isDigit() }
+                                      },
+                                      label = { Text("Билеты, ₽") },
+                                      placeholder = { Text("Сколько заплатил за билеты") },
+                                      singleLine = true,
+                                      keyboardOptions = KeyboardOptions(
+                                          keyboardType = KeyboardType.Number
+                                      ),
+                                      modifier = Modifier.fillMaxWidth()
+                                  )
+                              }
+
+                              Row(verticalAlignment = Alignment.CenterVertically) {
+                                  Checkbox(
+                                      checked = paid,
+                                      onCheckedChange = { checked ->
+                                          paid = checked
+                                          if (!checked) receipt = false
+                                      }
+                                  )
+                                  Text("Оплачено")
+                              }
+
+                              if (paid) {
+                                  Row(verticalAlignment = Alignment.CenterVertically) {
+                                      Checkbox(
+                                          checked = receipt,
+                                          onCheckedChange = { receipt = it }
+                                      )
+                                      Text("Чек")
+                                  }
+                              }
+
+                              OutlinedTextField(
+                                  value = comment,
+                                  onValueChange = { comment = it },
+                                  label = { Text("Комментарий") },
+                                  singleLine = true,
+                                  modifier = Modifier.fillMaxWidth()
+                              )
+
+                              val typedAmount = otherAmount.toLongOrNull()
+                              val canAdd = if (route.custom) {
+                                  customName.isNotBlank() && typedAmount != null && typedAmount > 0L
+                              } else {
+                                  true
+                              }
+
+                              Spacer(Modifier.height(10.dp))
+                              Button(
+                                  onClick = {
+                                      onAdd(
+                                          Trip(
+                                              id = 0L,
+                                              day = date.toEpochDay(),
+                                              routeId = route.id,
+                                              amount = typedAmount ?: route.price,
+                                              paid = paid,
+                                              receipt = paid && receipt,
+                                              ticketCost = if (route.needsTickets) ticketCost else "",
+                                              title = customName.trim(),
+                                              comment = comment.trim()
+                                          )
+                                      )
+                                      pending = null
+                                      customName = ""
+                                      otherAmount = ""
+                                      paid = false
+                                      receipt = false
+                                      ticketCost = ""
+                                      comment = ""
+                                  },
+                                  enabled = canAdd,
+                                  modifier = Modifier.fillMaxWidth()
+                              ) {
+                                  Text("Добавить поездку")
+                              }
+                          }
+
+                          Spacer(Modifier.height(12.dp))
+                          HorizontalDivider()
+                          Spacer(Modifier.height(8.dp))
+
+                          if (trips.isEmpty()) {
+                              Text("Поездок пока нет")
+                          } else {
+                              trips.forEach { trip ->
+                                  TripRow(
+                                      trip = trip,
+                                      onUpdate = onUpdate,
+                                      onDelete = { onDelete(trip) }
+                                  )
+                              }
+                          }
+                      }
+                  },
+                  confirmButton = {
+                      TextButton(onClick = onClose) { Text("Готово") }
+                  }
+              )
+          }
+
+          @Composable
+          fun TripRow(trip: Trip, onUpdate: (Trip) -> Unit, onDelete: () -> Unit) {
+              val route = routeOf(trip.routeId)
+              val missingTickets = route?.needsTickets == true && ticketSum(trip) == null
+              val statusColor = when {
+                  !trip.paid -> MaterialTheme.colorScheme.error
+                  missingTickets -> MaterialTheme.colorScheme.error
+                  else -> MaterialTheme.colorScheme.primary
+              }
+              val statusText = when {
+                  !trip.paid -> "не оплачено"
+                  missingTickets -> "оплачено, билеты не указаны"
+                  else -> "оплачено"
+              }
+
+              Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                      Column(Modifier.weight(1f)) {
+                          Text(tripName(trip), fontWeight = FontWeight.SemiBold)
+                          Text(
+                              money(trip.amount) + " · " + statusText,
+                              fontSize = 13.sp,
+                              color = statusColor
+                          )
+                      }
+                      TextButton(onClick = onDelete) { Text("Удалить") }
+                  }
+
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                      Checkbox(
+                          checked = trip.paid,
+                          onCheckedChange = { checked ->
+                              onUpdate(
+                                  trip.copy(
+                                      paid = checked,
+                                      receipt = if (checked) trip.receipt else false
+                                  )
+                              )
+                          }
+                      )
+                      Text("Оплачено", fontSize = 13.sp)
+                      if (trip.paid) {
+                          Spacer(Modifier.width(4.dp))
+                          Checkbox(
+                              checked = trip.receipt,
+                              onCheckedChange = { onUpdate(trip.copy(receipt = it)) }
+                          )
+                          Text("Чек", fontSize = 13.sp)
+                      }
+                  }
+
+                  if (route?.needsTickets == true) {
+                      OutlinedTextField(
+                          value = trip.ticketCost,
+                          onValueChange = { text ->
+                              onUpdate(trip.copy(ticketCost = text.filter { it.isDigit() }))
+                          },
+                          label = { Text("Билеты, ₽") },
+                          placeholder = { Text("Сколько заплатил за билеты") },
+                          singleLine = true,
+                          keyboardOptions = KeyboardOptions(
+                              keyboardType = KeyboardType.Number
+                          ),
+                          modifier = Modifier.fillMaxWidth()
+                      )
+                  }
+
+                  OutlinedTextField(
+                      value = trip.comment,
+                      onValueChange = { onUpdate(trip.copy(comment = it)) },
+                      label = { Text("Комментарий") },
+                      singleLine = true,
+                      modifier = Modifier.fillMaxWidth()
+                  )
+              }
+          }
+
+          @Composable
+          fun StatsScreen(trips: List<Trip>) {
+              val totalSum = trips.sumOf { it.amount }
+              val paidSum = trips.filter { it.paid }.sumOf { it.amount }
+              val unpaidSum = trips.filter { !it.paid }.sumOf { it.amount }
+              val ticketsSum = trips.sumOf { ticketSum(it) ?: 0L }
+              val noReceipt = trips.count { it.paid && !it.receipt }
+              val noTickets = trips.count {
+                  val r = routeOf(it.routeId)
+                  r != null && r.needsTickets && ticketSum(it) == null
+              }
+
+              Column(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                  Text("Итоги", style = MaterialTheme.typography.headlineMedium)
+                  Card(
+                      modifier = Modifier.fillMaxWidth(),
+                      colors = CardDefaults.cardColors(
+                          containerColor = MaterialTheme.colorScheme.primaryContainer
+                      )
+                  ) {
+                      Column(Modifier.padding(20.dp)) {
+                          Text("Общий заработок")
+                          Text(
+                              money(totalSum),
+                              style = MaterialTheme.typography.headlineLarge,
+                              fontWeight = FontWeight.Bold
+                          )
+                          Spacer(Modifier.height(8.dp))
+                          Text("Всего поездок: ${trips.size}")
+                          Text("Оплачено: ${money(paidSum)}")
+                          Text("Не оплачено: ${money(unpaidSum)}")
+                          Text("Билеты: ${money(ticketsSum)}")
+                          Text("Остаток после билетов: ${money(totalSum - ticketsSum)}")
+                          Text("Без чека: $noReceipt")
+                          Text("Без данных о билетах: $noTickets")
+                      }
+                  }
+
+                  Text("По маршрутам", style = MaterialTheme.typography.titleMedium)
+                  routes.forEach { route ->
+                      val list = trips.filter { it.routeId == route.id }
+                      if (list.isNotEmpty()) {
+                          Row(Modifier.fillMaxWidth()) {
+                              Column(Modifier.weight(1f)) {
+                                  Text(route.name, fontWeight = FontWeight.SemiBold)
+                                  Text("Поездок: ${list.size}")
+                              }
+                              Text(
+                                  money(list.sumOf { it.amount }),
+                                  fontWeight = FontWeight.Bold
+                              )
+                          }
+                          HorizontalDivider()
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - name: Use your icon
+        run: |
+          IMG=""
+          for f in *.png *.PNG; do
+            if [ -f "$f" ]; then IMG="$f"; break; fi
+          done
+          if [ -n "$IMG" ]; then
+            rm -f trips/app/src/main/res/drawable/ic_launcher.xml
+            cp "$IMG" trips/app/src/main/res/drawable/ic_launcher.png
+            echo "Иконка взята из файла: $IMG"
+          else
+            echo "PNG не найден в корне репозитория — останется стандартная иконка"
+          fi
+
+      - name: Build APK
+        working-directory: trips
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trips-apk
+          path: trips/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
